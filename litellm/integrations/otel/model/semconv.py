@@ -144,7 +144,15 @@ class Client:
 
 
 class Error:
+    """Error attribute keys stamped on failed spans. Names match v1
+    ``ErrorAttributes`` (``litellm/integrations/_types/open_inference.py``) so
+    v1 and v2 stamp identical keys."""
+
     TYPE: Final = "error.type"
+    MESSAGE: Final = "error.message"
+    CODE: Final = "error.code"
+    STACK_TRACE: Final = "error.stack_trace"
+    LLM_PROVIDER: Final = "error.llm_provider"
 
 
 class ExceptionEvent:

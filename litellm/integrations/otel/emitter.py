@@ -16,6 +16,7 @@ from litellm.integrations.otel.model.payloads import (
     MCPListToolsSpanData,
     MCPToolCallSpanData,
     ServiceSpanData,
+    SpanError,
 )
 from litellm.integrations.otel.plumbing.providers import to_otel_span_kind
 from litellm.integrations.otel.model.semconv import Error, ExceptionEvent
@@ -47,6 +48,21 @@ _NAME_BUILDERS: dict[SpanRole, Callable[..., str]] = {
 # of a single in-flight request, so a bounded LRU keeps memory flat on a
 # long-running proxy while still covering every concurrently-open call.
 _DEDUP_CACHE_MAX = 10_000
+
+
+def _stamp_error_attributes(span: Span, error: SpanError, error_type: str, resolved_message: str) -> None:
+    """Stamp ``error.type`` + ``error.message`` + populated detail keys as span
+    attributes. ``error_type`` and ``resolved_message`` are ``finish_span``'s
+    already-computed fallback chains, so the pair on the status, event, and
+    attributes stays in lockstep."""
+    span.set_attribute(Error.TYPE, error_type)
+    span.set_attribute(Error.MESSAGE, resolved_message)
+    if error.code:
+        span.set_attribute(Error.CODE, error.code)
+    if error.stack_trace:
+        span.set_attribute(Error.STACK_TRACE, error.stack_trace)
+    if error.llm_provider:
+        span.set_attribute(Error.LLM_PROVIDER, error.llm_provider)
 
 
 class SpanEmitter:
@@ -190,12 +206,12 @@ class SpanEmitter:
         if error and (error.error_type or error.message):
             error_type = error.error_type or "error"
             message = error.message or error.error_type or "error"
-            span.set_attribute(Error.TYPE, error_type)
+            _stamp_error_attributes(span, error, error_type, message)
             span.set_status(Status(StatusCode.ERROR, message))
-            # Carry the full message on the standard ``exception`` event so backends
-            # map it as full text under ``exception.message``. Setting it as a bare
-            # string attribute instead lets backends like Elasticsearch dynamic-map
-            # it to a ``keyword`` capped at 1024 chars, truncating the message.
+            # Also emit the semconv ``exception`` event so backends that
+            # dynamic-map unknown string span attrs to ``keyword`` (e.g.
+            # Elasticsearch with a 1024-char ``ignore_above``) still see the
+            # full untruncated message on the recognized event field.
             span.add_event(
                 ExceptionEvent.NAME,
                 {ExceptionEvent.TYPE: error_type, ExceptionEvent.MESSAGE: message},
