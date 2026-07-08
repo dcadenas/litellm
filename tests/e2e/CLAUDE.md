@@ -6,18 +6,20 @@ Code-style rules for writing tests under `tests/e2e/`. The harness already encod
 
 Each subdirectory under `tests/e2e/` is one suite, scoped to an endpoint family or behavior area. If you add a new folder, you must add a line here describing what kind of tests belong in it, so the layout stays self-describing. `gateway/` is the exception: it holds proxy configuration only and never tests
 
-- `llm_translation/` - LLM endpoint and provider-translation behavior: passthrough, custom pricing, OCR, and the non-chat inference endpoints (`/v1/responses`, `/v1/messages`, `/embeddings`, `/v1/rerank`, `/v1/audio/speech`, `/v1/images/generations`), each against a deployment the test creates via `/model/new` and deletes on teardown
+- `llm_translation/` - LLM endpoint and provider-translation behavior: passthrough, custom pricing, OCR, realtime, batches, and every LLM data-plane endpoint (`/chat/completions`, `/v1/responses`, `/v1/messages`, `/embeddings`, `/v1/rerank`, `/v1/audio/speech`, `/v1/images/generations`, `/v1/batches`, `/v1/realtime`, etc.), each against a deployment the test creates via `/model/new` and deletes on teardown where applicable. Any test whose primary subject is an LLM endpoint belongs here, even if the endpoint uses websockets, files, provider passthrough, or a non-chat modality.
 - `access_control/` - the gateway's authorization and error-shape contract: per-key model allow-lists, route-group permissions (`allowed_routes`), and unknown-model validation
-- `embeddings/` - the `/embeddings` endpoint across providers
-- `batches/` - the `/batches` endpoint (placeholder until the first test lands)
-- `realtime/` - realtime websocket sessions, including the pipecat audio path
 - `budgets/` - budget definition, enforcement, and reset windows (key, team, tag, soft, multi-window)
+- `rate_limits/` - rate-limit enforcement behavior across keys, teams, models, tags, and endpoint families; endpoint-specific LLM translation assertions still live under `llm_translation/`
 - `spend_tracking/` - spend logging and cost attribution on `/spend/*`
 - `management/` - key/team/user/organization management routes: create/update/delete persistence via the info routes, team membership, and llm-only-key route denials; also the dashboard UI behavior on top of them, driven through the proxy-served UI at /ui with playwright (optional dep behind importorskip)
 - `logging/` - logging-integration delivery (datadog and friends)
 - `security/` - secret handling and log-leak protection
-- `router/` - routing and reliability behavior (rate limits, fallbacks, cooldowns)
+- `router/` - routing and reliability behavior (fallbacks, retries, cooldowns, routing strategies)
 - `gateway/` - proxy configuration only (`litellm-config.yml`); no tests
+
+Do not add new top-level folders for LLM data-plane endpoints. Put endpoint-specific
+LLM suites under `llm_translation/` and create a subfolder there only when the
+endpoint needs its own client, fixtures, or coverage matrix.
 
 ## Lay the pattern down in a class
 
@@ -65,9 +67,38 @@ The set of tests we want is a registry checked into this repo, one row per behav
 
 Coverage is organized as module > feature > test. Dashboard modules are `Core LLMs`, `Non-Core LLMs`, `MCPs`, `Management/UI`, `Reliability & Performance`, `Logging & Guardrails`, and `Other`. The Loki stdout formatter maps those display modules to log-safe labels (`core_llms`, `non_core_llms`, `mcp`, `management_ui`, `reliability_performance`, `logging_guardrails`, and `other`) without changing JSON or Prometheus labels. A feature is either an endpoint (`/chat/completions`) or a behavior (fallbacks, rate limits; config-driven, with no route of its own). A cell reads like `llm.chat_completions.bedrock_converse.tool_use.stream.works`
 
-The metric is coverage: the share of registry rows that have a passing covering test, reported to Grafana per module so a gap surfaces as an uncovered row rather than a silent absence
+The metric is coverage: the share of registered endpoint x parameter x provider rows that have a covering test, reported to Grafana per module so a gap surfaces as an uncovered row rather than a silent absence.
 
-Tests do not declare a dashboard module directly. They only declare the registry cell id with `@pytest.mark.covers("...")`; the registry row decides the module, tier, endpoint, and dashboard rollup. Run `python -m coverage_registry.collector --strict` when you want CI to reject unknown marker ids. Add `--fail-on-collection-errors` when the job should also fail on pytest collection errors.
+Tests do not declare a dashboard module directly. They only declare the registry cell id with `@pytest.mark.covers("...")`; the registry row decides the module, tier, endpoint, parameter, provider, and dashboard rollup. Run `python -m coverage_registry.collector --strict` when you want CI to reject unknown marker ids. Add `--fail-on-collection-errors` when the job should also fail on pytest collection errors.
+
+New coverage rows should live next to the module that owns them:
+
+```
+tests/e2e/<module>/<module>_coverage.yaml
+```
+
+Use one row per endpoint x parameter x provider behavior. For example, a rate-limit regression on `/chat/completions` should be tracked as a row like:
+
+```yaml
+- id: rate_limits.chat_completions.proxy.key_rpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: key_rpm_limit
+  provider: proxy
+  tier: P0
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+```
+
+Then the test marks the exact id:
+
+```python
+@pytest.mark.covers("rate_limits.chat_completions.proxy.key_rpm_limit")
+def test_chat_completions_key_rpm_limit_blocks_extra_request(...):
+    ...
+```
+
+Coverage is `covered rows / total rows`. Test count by module is the number of unique collected pytest tests with a `covers` marker for that module. Do not infer coverage from filenames or folder names; the YAML rows are the denominator and the pytest markers are the numerator.
 
 ### Naming grammar per module
 

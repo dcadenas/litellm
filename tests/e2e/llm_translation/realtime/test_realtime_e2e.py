@@ -15,7 +15,7 @@ REALTIME_COVERAGE_MATRIX.md.
 import pytest
 from pydantic import BaseModel
 
-from realtime_client import (
+from llm_translation.realtime.realtime_client import (
     PROVIDERS,
     ConversationItemCreate,
     FunctionCallArgumentsDone,

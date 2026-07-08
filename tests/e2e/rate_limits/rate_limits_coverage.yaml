@@ -1,0 +1,91 @@
+# Rate-limit endpoint x parameter x provider coverage denominator.
+# Rows live next to the owning suite; the collector discovers tests/e2e/**/*_coverage.yaml.
+- id: rate_limits.chat_completions.proxy.key_rpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: key_rpm_limit
+  provider: proxy
+  tier: P0
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Virtual-key RPM limit should block extra chat completions requests."
+
+- id: rate_limits.chat_completions.proxy.key_tpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: key_tpm_limit
+  provider: proxy
+  tier: P0
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Virtual-key TPM limit should block oversized chat completions usage."
+
+- id: rate_limits.chat_completions.proxy.team_rpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: team_rpm_limit
+  provider: proxy
+  tier: P0
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Team RPM limit should aggregate chat completions usage across keys."
+
+- id: rate_limits.chat_completions.proxy.team_tpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: team_tpm_limit
+  provider: proxy
+  tier: P0
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Team TPM limit should aggregate chat completions usage across keys."
+
+- id: rate_limits.chat_completions.proxy.model_rpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: model_rpm_limit
+  provider: proxy
+  tier: P1
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Model-scoped RPM limit should apply to chat completions."
+
+- id: rate_limits.chat_completions.proxy.model_tpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: model_tpm_limit
+  provider: proxy
+  tier: P1
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Model-scoped TPM limit should apply to chat completions."
+
+- id: rate_limits.chat_completions.proxy.tag_rpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: tag_rpm_limit
+  provider: proxy
+  tier: P1
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Tag-scoped RPM limit should apply to tagged chat completions requests."
+
+- id: rate_limits.chat_completions.proxy.tag_tpm_limit
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: tag_tpm_limit
+  provider: proxy
+  tier: P1
+  assertions: [blocks]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Tag-scoped TPM limit should apply to tagged chat completions requests."
+
+- id: rate_limits.chat_completions.proxy.reset_window
+  module: rate_limits
+  endpoint: /chat/completions
+  parameter: reset_window
+  provider: proxy
+  tier: P0
+  assertions: [allows_after_reset]
+  source: "proxy/auth/user_api_key_auth.py"
+  rationale: "Chat completions should resume after the configured rate-limit window resets."

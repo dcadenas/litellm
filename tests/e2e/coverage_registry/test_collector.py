@@ -24,6 +24,7 @@ from coverage_registry.schema import (
     LlmCell,
     LlmEndpoint,
     LoggingCell,
+    RateLimitCell,
     Tier,
     loki_module_label,
 )
@@ -47,9 +48,16 @@ def _llm(
 
 def test_compute_coverage_counts_covered_p0_and_gaps() -> None:
     cells = (_llm("llm.a", Tier.P0), _llm("llm.b", Tier.P0), _llm("llm.c", Tier.P1))
-    report = compute_coverage(cells, frozenset({"llm.a"}))
+    report = compute_coverage(
+        cells,
+        frozenset({"llm.a"}),
+        nodeids_by_marker={"llm.a": frozenset({"test_core.py::test_a"})},
+        unmarked_nodeids=("test_core.py::test_unmarked",),
+    )
     assert (report.total, report.covered) == (3, 1)
     assert (report.p0_total, report.p0_covered) == (2, 1)
+    assert report.test_count == 1
+    assert report.unmarked_test_count == 1
     assert report.p0_gaps == ("llm.b",)
     assert report.orphan_markers == ()
 
@@ -111,6 +119,41 @@ def test_llm_cells_roll_up_by_core_endpoint() -> None:
     ) == (2, 1, 1, 1)
 
 
+def test_rate_limit_cells_roll_up_to_rate_limits_module() -> None:
+    cells = (
+        RateLimitCell(
+            id="rate_limits.chat_completions.proxy.key_rpm_limit",
+            module="rate_limits",
+            tier=Tier.P0,
+            assertions=("blocks",),
+            source="test",
+            endpoint="/chat/completions",
+            parameter="key_rpm_limit",
+            provider="proxy",
+        ),
+    )
+    report = compute_coverage(
+        cells,
+        frozenset({"rate_limits.chat_completions.proxy.key_rpm_limit"}),
+        nodeids_by_marker={
+            "rate_limits.chat_completions.proxy.key_rpm_limit": frozenset(
+                {"rate_limits/test_chat.py::test_key_rpm"}
+            )
+        },
+    )
+
+    rate_limits = next(m for m in report.modules if m.module == "Rate Limits")
+    endpoint = next(e for e in report.endpoints if e.module == "Rate Limits")
+
+    assert (rate_limits.total, rate_limits.covered, rate_limits.test_count) == (1, 1, 1)
+    assert (
+        endpoint.endpoint,
+        endpoint.total,
+        endpoint.covered,
+        endpoint.test_count,
+    ) == ("/chat/completions", 1, 1, 1)
+
+
 def test_text_render_uses_plain_coverage_language() -> None:
     report = compute_coverage(
         (_llm("llm.chat", Tier.P0), _llm("llm.batches", Tier.P0, "batches")),
@@ -121,6 +164,7 @@ def test_text_render_uses_plain_coverage_language() -> None:
 
     assert "COVERAGE" in text
     assert "Headline coverage: 1/2  (50.0%)" in text
+    assert "Marked tests counted in coverage: 0" in text
     assert "P0 COVERED" not in text
 
 
@@ -133,6 +177,10 @@ def test_json_render_exposes_module_coverage_for_grafana_jobs() -> None:
     payload = render_json(report)
 
     assert '"coverage_percent": 50.0' in payload
+    assert '"endpoint": "chat_completions"' in payload
+    assert '"parameter": "basic.nonstream"' in payload
+    assert '"provider": "openai"' in payload
+    assert '"test_count": 0' in payload
     assert '"module": "Core LLMs"' in payload
     assert '"module": "Non-Core LLMs"' in payload
 
@@ -148,6 +196,11 @@ def test_prometheus_render_exposes_module_coverage_timeseries() -> None:
     assert 'litellm_e2e_coverage_cells{module="Core LLMs",state="covered"} 1' in metrics
     assert 'litellm_e2e_coverage_percent{module="Core LLMs"} 100.000000' in metrics
     assert 'litellm_e2e_coverage_percent{module="Non-Core LLMs"} 0.000000' in metrics
+    assert 'litellm_e2e_coverage_tests{module="Core LLMs"} 0' in metrics
+    assert (
+        'litellm_e2e_coverage_endpoint_percent{module="Core LLMs",endpoint="chat_completions"} '
+        "100.000000"
+    ) in metrics
     assert "litellm_e2e_coverage_orphan_markers 0" in metrics
 
 
@@ -160,12 +213,17 @@ def test_loki_render_exposes_exact_stdout_lines_for_loki() -> None:
     lines = render_loki(report).splitlines()
 
     assert len(lines) == 1 + len(report.modules)
-    assert lines[0] == "COVERAGE_TOTAL percent=50.0 covered=1 total=2"
     assert (
-        lines[1] == "COVERAGE_MODULE module=core_llms percent=100.0 covered=1 total=1"
+        lines[0]
+        == "COVERAGE_TOTAL percent=50.0 covered=1 total=2 tests=0 unmarked_tests=0"
     )
     assert (
-        lines[2] == "COVERAGE_MODULE module=non_core_llms percent=0.0 covered=0 total=1"
+        lines[1]
+        == "COVERAGE_MODULE module=core_llms percent=100.0 covered=1 total=1 tests=0"
+    )
+    assert (
+        lines[2]
+        == "COVERAGE_MODULE module=non_core_llms percent=0.0 covered=0 total=1 tests=0"
     )
     assert [line.split("module=", 1)[1].split(" ", 1)[0] for line in lines[1:]] == [
         loki_module_label(module.module) for module in report.modules
@@ -181,6 +239,9 @@ def test_real_registry_loads_and_ids_are_unique() -> None:
     assert len(cells) > 250
     assert len(ids) == len(set(ids))
     assert any(c.id == "logging.prometheus.success.exports_metric" for c in cells)
+    assert any(
+        c.id == "rate_limits.chat_completions.proxy.key_rpm_limit" for c in cells
+    )
 
 
 def test_load_registry_rejects_duplicate_ids(tmp_path: Path) -> None:
